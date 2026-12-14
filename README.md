@@ -23,7 +23,7 @@ same base for a Union.ai dataplane; the two are maintained in lockstep ([AGENTS.
 |---|---|---|---|
 | AWS | [aws/](aws/) | terraform-aws-modules/vpc + eks | validated, not yet applied live |
 | Azure | [azure/](azure/) | Azure Verified Modules: virtual network + NAT gateway + AKS managed cluster | validated, not yet applied live |
-| GCP | [gcp/](gcp/) | terraform-google-modules/network + cloud-router + kubernetes-engine | pending ([flyte-gke](https://github.com/chrismatteson/agent-sandbox/tree/factory/flyte-gke/flyte-gke)) |
+| GCP | [gcp/](gcp/) | terraform-google-modules/network + cloud-router + kubernetes-engine | validated, not yet applied live |
 
 ## Layout
 
@@ -32,7 +32,7 @@ sections 1 and 10):
 
 | Root | What | Files |
 |---|---|---|
-| `<cloud>/infra/` | Everything created through the cloud's API: network, cluster, node pools, storage, identities | `terraform.tf` (pins), `main.tf` (the network and cluster from the upstream modules, the same text as in the sibling repository for that cloud), `flyte.tf`, `exposure.tf`, `oauth.tf` (the product's cloud resources: storage, database, identities, the identity provider's clients), `variables.tf`, `outputs.tf`, `tests/` |
+| `<cloud>/infra/` | Everything created through the cloud's API: network, cluster, node pools, storage, identities | `terraform.tf` (pins), `main.tf` (the network and cluster from the upstream modules, the same text as in the sibling repository for that cloud), `flyte.tf`, `exposure.tf`, `oauth.tf` (the product's cloud resources: storage, database, identities, the identity provider's clients; on GCP also the optional `factory_bucket.tf`), `variables.tf`, `outputs.tf`, `tests/` |
 | `<cloud>/helm/` | Everything created through the Kubernetes API. It reads the infra root's outputs from its state; nothing is entered by hand between the two applies | `terraform.tf`, `main.tf` (the remote state, the Kubernetes and Helm providers and what every product needs in the cluster, the same text as in the sibling repository for that cloud), `flyte.tf`, `exposure.tf`, `oauth.tf`, `tailscale.tf`, `mcp.tf` (the Flyte release, the front door and the add-ons), `variables.tf`, `outputs.tf`, `tests/` |
 
 `examples/<cloud>/infra/*.tfvars` and `examples/<cloud>/helm/*.tfvars` are example inputs, with the same scenario name

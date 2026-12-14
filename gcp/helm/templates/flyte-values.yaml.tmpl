@@ -1,0 +1,72 @@
+# Values for the flyte-binary chart (v2.0.51). Strings go through jsonencode so any value stays valid YAML.
+# The database password is set separately (set_sensitive) and is not part of this file.
+fullnameOverride: flyte
+
+configuration:
+  database:
+    # Capped below the tier's max_connections, which follows the instance's memory (flyte.tf has the arithmetic).
+    maxOpenConnections: ${max_open_connections}
+    maxIdleConnections: ${max_idle_connections}
+    postgres:
+      host: ${jsonencode(database_host)}
+      port: 5432
+      dbname: ${jsonencode(database_name)}
+      username: ${jsonencode(database_username)}
+      # require encrypts the connection but does not verify the server certificate: verify-full would need the Cloud
+      # SQL server CA mounted into the pod, which the chart cannot do without an extra volume. The instance accepts
+      # only encrypted connections (../infra/flyte.tf).
+      options: sslmode=require
+  storage:
+    provider: gcs
+    metadataContainer: ${jsonencode(bucket)}
+    providerConfig:
+      gcs:
+        # The chart writes an empty service account key for this provider, so the client falls back to Application
+        # Default Credentials: the Google service account that Workload Identity gives the pod.
+        project: ${jsonencode(project_id)}
+  inline:
+    executor:
+      defaultK8sServiceAccount: ${jsonencode(task_service_account)}
+    plugins:
+      k8s:
+        # GPU tasks tolerate the nvidia.com/gpu taint GKE puts on GPU nodes (its value is GKE's to choose, so any).
+        resource-tolerations:
+          nvidia.com/gpu:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+
+flyte-core-components:
+  runs:
+    storagePrefix: ${jsonencode("gs://${bucket}/runs")}
+    identityHeaders:
+      claimsJwtHeader: ${jsonencode(claims_jwt_header)}
+      subjectHeader: ${jsonencode(subject_header)}
+      emailHeader: ${jsonencode(email_header)}
+  dataproxy:
+    upload:
+      storagePrefix: ${jsonencode("gs://${bucket}/runs/uploads")}
+
+serviceAccount:
+  create: true
+  name: ${jsonencode(backend_service_account)}
+  annotations:
+    iam.gke.io/gcp-service-account: ${jsonencode(backend_service_account_email)}
+
+# Pinned by tag and digest (the chart's default is "latest"); the digest rides in the tag.
+console:
+  image:
+    repository: ghcr.io/unionai-oss/flyteconsole-v2
+    tag: ${jsonencode(console_image_tag)}
+%{ if oauth ~}
+  # Sign out through oauth2-proxy, which clears its own cookie; the chart's default would clear AWS ALB cookies.
+  env:
+  - name: OIDC_LOGOUT_URL
+    value: /oauth2/sign_out
+  - name: LOGOUT_CLEAR_COOKIES
+    value: ""
+%{ endif ~}
+
+# The ingress is ours (exposure.tf and tailscale.tf).
+ingress:
+  create: false

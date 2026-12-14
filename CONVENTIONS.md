@@ -21,6 +21,10 @@ Each repository root holds:
 | `README.md` | What the repository deploys, and the coverage table (section 9). |
 | `.github/workflows/checks.yml` | CI: runs `checks.sh`. |
 
+A product's optional piece that only one cloud has may live in a file of its own in `infra/` (terraform-flyte on GCP:
+`factory_bucket.tf`, the agent factory's state bucket, off by default); its toggle and settings are variables like an
+add-on's (section 4).
+
 Each cloud folder holds `README.md`, the only README for that cloud (section 9), and the two roots. Nothing else:
 no Terraform at the cloud level, and no other subfolder.
 
@@ -69,7 +73,7 @@ product file. `helm/main.tf`, the helm base, is likewise the same text in both r
 | Cloud | Network | Cluster |
 |---|---|---|
 | AWS | `terraform-aws-modules/vpc/aws` `6.7.3` | `terraform-aws-modules/eks/aws` `21.29.0` |
-| GCP | `terraform-google-modules/network/google` `18.3.1`, Cloud NAT from `terraform-google-modules/cloud-router/google` `9.1.0` | `terraform-google-modules/kubernetes-engine/google//modules/private-cluster` `47.0.0` |
+| GCP | `terraform-google-modules/network/google` `18.3.1`, Cloud NAT from `terraform-google-modules/cloud-router/google` `9.1.0` | `terraform-google-modules/kubernetes-engine/google//modules/beta-private-cluster` `47.0.0` (the beta variant: only it has GKE Sandbox node pools) |
 | Azure | `Azure/avm-res-network-virtualnetwork/azurerm` `0.22.3`, NAT from `Azure/avm-res-network-natgateway/azurerm` `0.3.2` | `Azure/avm-res-containerservice-managedcluster/azurerm` `0.8.7` |
 | OCI, CoreWeave, Crusoe, Nebius | provider resources directly | provider resources directly |
 
@@ -83,6 +87,17 @@ identity (IRSA, GKE Workload Identity, Entra Workload ID) for anything that reac
 cluster scales a pool by itself (AWS managed node groups: no autoscaler is installed), an enabled optional pool is
 created with `desired_size` nodes (default 1) rather than zero, so it has capacity; `min_size` (default 0) and
 `max_size` bound an autoscaler you install, and a validation enforces `0 <= min_size <= desired_size <= max_size`.
+The three non-burstable nodes of a regional cluster are the default. On GCP, `regional = false` with one zone and one
+node is the opt-in cheapest path. A product whose own docs set no non-burstable requirement (terraform-flyte) may allow
+a shared-core system pool for that path; one whose docs do (terraform-union-dataplane) keeps the validation.
+
+On GCP every node pool of the base may run on Spot VMs (`spot`, default `false`), the system pool that runs the
+product's control plane included. A Spot system pool is the owner's choice of the cheapest path: a preemption briefly
+takes the control plane down until its pods are rescheduled. `spot_shutdown_grace_period` (default 120 seconds in
+total, 15 of them for critical pods; `null` turns it off) gives a preempted Spot node GKE's graceful shutdown. It
+applies only to pools with `spot = true`, needs a control plane of at least 1.35.0-gke.1171000 (the default
+`kubernetes_version` is 1.35), and pins `cpu_manager_policy` to `none`, because the GKE module's kubelet block would
+otherwise default it to `static`.
 
 **The Kubernetes API is never open to any address by default; opening it takes `allow_public_api_endpoint = true`.**
 Where the API endpoint is public, the CIDRs allowed to reach it are a required input (`master_authorized_networks` on
@@ -202,8 +217,8 @@ the resource is optional and what turns it on.
 
 | Add-on | File | terraform-flyte | terraform-union-dataplane |
 |---|---|---|---|
-| Tailscale access (`enable_tailscale`, an infra variable) | `helm/tailscale.tf` | aws, azure (gcp when ported) | not applicable: the dataplane serves no endpoint of its own |
-| Flyte MCP server (`enable_mcp`, a helm variable) | `helm/mcp.tf` | aws, azure (gcp when ported) | not applicable: Union hosts its own MCP |
+| Tailscale access (`enable_tailscale`, an infra variable) | `helm/tailscale.tf` | aws, azure, gcp | not applicable: the dataplane serves no endpoint of its own |
+| Flyte MCP server (`enable_mcp`, a helm variable) | `helm/mcp.tf` | aws, azure, gcp | not applicable: Union hosts its own MCP |
 
 Optional node pools are not add-ons: they are an `enabled` attribute of the pool's object.
 
@@ -356,8 +371,8 @@ credentials, nothing created). They assert, at least: names derive from `name` a
 applied; each validation rejects a bad value (`expect_failures`); each add-on's resources are absent by default and
 present when enabled; the product's key wiring (Helm values, identity headers, workload identity); and that the
 base's inputs reach the upstream modules, in a test file that plans the real modules instead of overriding them
-(`infra/tests/base_modules.tftest.hcl` on AWS, byte-identical in both repositories). `tests/examples.tftest.hcl` has
-no variables of its own: `checks.sh` plans its `run` blocks once per `examples/<cloud>/<root>/*.tfvars`, with the
+(`infra/tests/base_modules.tftest.hcl` on AWS, and on GCP `infra/tests/base.tftest.hcl`, which tests the shared
+`main.tf` itself; both byte-identical in both repositories). `tests/examples.tftest.hcl` has no variables of its own: `checks.sh` plans its `run` blocks once per `examples/<cloud>/<root>/*.tfvars`, with the
 example's values as each run's variables, in the same `terraform test` as the root's other test files (one process
 per root: each process loads every provider again).
 

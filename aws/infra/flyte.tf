@@ -12,6 +12,10 @@ locals {
     task    = { namespace = "flyte", name = "flyte-task" }
   }
 
+  # 0 and null both mean off, so one coalesce decides each rule and the validations in variables.tf agree with it.
+  data_retention_on    = coalesce(var.data_retention_days, 0) > 0
+  data_cold_storage_on = coalesce(var.data_cold_storage_days, 0) > 0
+
   database_username = "flyte"
   database_name     = "flyte"
 }
@@ -48,6 +52,49 @@ resource "aws_s3_bucket_policy" "this" {
 
   # The public access block and the policy are both bucket-level writes that S3 rejects when they race.
   depends_on = [aws_s3_bucket_public_access_block.this]
+}
+
+# Delete objects older than data_retention_days so Flyte's storage does not grow without bound, and optionally move them
+# to a colder class first. Both act on every object in the bucket, so they are two actions of one rule rather than two
+# rules with the same filter. The bucket is unversioned, so there are no noncurrent versions to expire.
+resource "aws_s3_bucket_lifecycle_configuration" "this" {
+  # Only when there is something to do: no delete and no transition means no configuration at all.
+  count = local.data_retention_on || local.data_cold_storage_on ? 1 : 0
+
+  bucket = aws_s3_bucket.this.id
+
+  rule {
+    id     = "expire-data"
+    status = "Enabled"
+
+    # The whole bucket: run metadata, inputs, outputs, code bundles and checkpoints.
+    filter {}
+
+    # Transition is a block, so it exists only when a cold-storage age is set.
+    dynamic "transition" {
+      # Off unless data_cold_storage_days is set.
+      for_each = local.data_cold_storage_on ? [var.data_cold_storage_days] : []
+
+      content {
+        days          = transition.value
+        storage_class = var.data_cold_storage_class
+      }
+    }
+
+    # A block, so it exists only when retention is on: off for data_retention_days of 0 or null.
+    dynamic "expiration" {
+      for_each = local.data_retention_on ? [var.data_retention_days] : []
+
+      content {
+        days = expiration.value
+      }
+    }
+
+    # Parts of an upload that never finished are invisible to expiration and still billed.
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
 }
 
 resource "aws_s3_bucket_public_access_block" "this" {

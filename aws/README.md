@@ -112,6 +112,8 @@ deletion protection and a final snapshot by default; set `database.deletion_prot
 | `exposure` | Required: `tailscale` or `public`. |
 | `name` | Prefix for resource names and the cluster name (default `flyte`). Lowercase letters, digits and single hyphens, starting with a letter, at most 29 characters (the EKS cluster IAM role prefix `<name>-cluster-` is capped at 38). |
 | `database` | `{ allocated_storage = 20, instance_class = "db.t4g.small", multi_az = false, deletion_protection = true, skip_final_snapshot = false }`. |
+| `data_retention_days` | Default `30`: expire objects in Flyte's bucket this many days after they were created. `0` or `null` keeps everything (no rule). Whole days only. See Data retention. |
+| `data_cold_storage_days`, `data_cold_storage_class` | Off by default (`null` or `0`). Transition objects to the class (`GLACIER_IR` default, `STANDARD_IA`, `ONEZONE_IA`, `INTELLIGENT_TIERING`, `GLACIER` or `DEEP_ARCHIVE`) this many days after they were created; must be less than `data_retention_days`, and 30 or more for `STANDARD_IA` and `ONEZONE_IA`. See Data retention. |
 | `system_node_pool`, `worker_node_pool`, `gpu_node_pool` | Node groups. The optional ones are off by default; enabled, each is created with `desired_size` nodes (default 1) and `min_size` (default 0) and `max_size` bound an autoscaler if you install one (`0 <= min_size <= desired_size <= max_size`). The EKS module ignores later changes to `desired_size`, so resize a running pool with the EKS console or CLI. |
 | `cluster_endpoint_private_access_cidrs`, `cluster_endpoint_public_access`, `cluster_endpoint_public_access_cidrs` | See Prerequisites. |
 | `vpc_cidr`, `private_subnet_cidrs`, `public_subnet_cidrs`, `single_nat_gateway`, `kubernetes_version`, `tags` | Base, same as the dataplane. |
@@ -200,6 +202,35 @@ identity oauth2-proxy verified.
 
 In-cluster callers (task pods, the MCP server) call `http://flyte-http.flyte.svc.cluster.local:8090` with no
 credentials: the cluster network is the trust boundary, so do not run untrusted workloads in this cluster.
+
+## Data retention
+
+Flyte never deletes its own data, so the bucket would grow for good. `data_retention_days` (default `30`) adds an S3
+lifecycle rule to Flyte's bucket that expires every object that many days after it was created, and aborts multipart
+uploads that never finished; `0` or `null` turns the rule off and keeps everything. Objects older than that are gone for
+good: run metadata, inputs and outputs, code bundles and checkpoints, so runs and run history older than the age can no
+longer be inspected, resumed or re-run. Raise it before you need the history, not after: the bucket is not versioned, so
+a deleted object cannot be recovered.
+
+The rule applies to objects already in the bucket, not only to new ones. The first `terraform apply` after you upgrade
+to a version that has this variable, left at the default, deletes everything more than 30 days old as soon as the
+storage service next runs its lifecycle job, with no confirmation. To keep existing data, set `data_retention_days` to
+`0`, `null` or an age longer than your oldest data before that apply.
+
+The UI still lists runs whose data has been deleted, and opening their inputs or outputs fails. Cached task outputs older
+than the age are deleted too, so a later run that hits such a cache entry can fail: turn caching off or bump the cache
+version for long-lived caches, or raise the age.
+
+`data_cold_storage_days` is off by default. Set it, below `data_retention_days`, and objects transition to
+`data_cold_storage_class` that many days after they were created, before the expiration removes them. `STANDARD_IA`,
+`ONEZONE_IA`, `GLACIER_IR`, `GLACIER` and `DEEP_ARCHIVE` bill a minimum storage duration (30 days for `STANDARD_IA` and
+`ONEZONE_IA`, 90 for `GLACIER_IR` and `GLACIER`, 180 for `DEEP_ARCHIVE`) and a per-object transition request: an object
+expired sooner is charged for the rest of it, so cold storage only saves money when the retention is longer than the
+minimum plus the days before the transition. `GLACIER` and `DEEP_ARCHIVE` objects must be restored before Flyte can read
+them. S3 by default does not transition objects smaller than 128 KB, and most metadata objects are small, so cold
+storage saves less than the byte count suggests.
+
+The Terraform state backend bucket is yours and this repo never creates it, so it never gets a rule.
 
 ## Add-ons
 

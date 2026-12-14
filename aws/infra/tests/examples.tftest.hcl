@@ -53,4 +53,10 @@ run "example_plans" {
     condition     = output.region != ""
     error_message = "the example sets a region"
   }
+
+  # No example sets data_retention_days, so every shipped configuration gets the default rule.
+  assert {
+    condition     = one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).expiration).days == 30
+    error_message = "every example gets the default rule: delete at 30 days; an example that sets data_retention_days needs its own assertion"
+  }
 }

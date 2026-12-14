@@ -277,3 +277,282 @@ run "database_can_be_turned_down" {
   }
 }
 
+
+# Data retention: the bucket expires objects after data_retention_days (30 by default); 0 or null leaves no rule.
+run "data_retention_default_expires_after_30_days" {
+  command = plan
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_lifecycle_configuration.this) == 1 &&
+      length(aws_s3_bucket_lifecycle_configuration.this[0].rule) == 1 &&
+      one(aws_s3_bucket_lifecycle_configuration.this[0].rule).status == "Enabled" &&
+      one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).expiration).days == 30 &&
+      one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).abort_incomplete_multipart_upload).days_after_initiation == 7 &&
+      length(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).transition) == 0
+    )
+    error_message = "by default one rule expires objects at 30 days and aborts stale uploads after 7, with no transition"
+  }
+
+  # filter {} covers the whole bucket. The filter's prefix and object size limits are optional and computed, so the
+  # mock plan leaves them unknown when the code does not set them; this override gives the unset ones the values S3
+  # reports for an empty filter, while a value set in the code still plans as written and fails the assertion. Indexed
+  # to the leaf, not through one(): the deprecated rule.prefix marks the list, and Terraform 1.16.6 panics printing a
+  # failed assertion on a marked value.
+  override_resource {
+    target          = aws_s3_bucket_lifecycle_configuration.this
+    override_during = plan
+    values = {
+      rule = { filter = { prefix = "", object_size_greater_than = 0, object_size_less_than = 0 } }
+    }
+  }
+
+  assert {
+    condition = (
+      aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].prefix == "" &&
+      aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].object_size_greater_than == 0 &&
+      aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].object_size_less_than == 0
+    )
+    error_message = "the rule's filter has no prefix or object size limit, so it covers the whole bucket"
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter) == 1 &&
+      length(aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].tag) == 0 &&
+      length(aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].and) == 0
+    )
+    error_message = "the rule's filter has no tag or and condition, so it covers the whole bucket"
+  }
+}
+
+run "data_retention_days_is_used" {
+  command = plan
+
+  variables {
+    data_retention_days = 7
+  }
+
+  assert {
+    condition     = one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).expiration).days == 7
+    error_message = "data_retention_days sets the expiration"
+  }
+}
+
+run "data_retention_zero_has_no_lifecycle_configuration" {
+  command = plan
+
+  variables {
+    data_retention_days = 0
+  }
+
+  assert {
+    condition     = length(aws_s3_bucket_lifecycle_configuration.this) == 0
+    error_message = "0 disables the rule"
+  }
+}
+
+run "data_retention_null_has_no_lifecycle_configuration" {
+  command = plan
+
+  variables {
+    data_retention_days = null
+  }
+
+  assert {
+    condition     = length(aws_s3_bucket_lifecycle_configuration.this) == 0
+    error_message = "null disables the rule"
+  }
+}
+
+run "data_cold_storage_transitions_before_expiring" {
+  command = plan
+
+  variables {
+    data_cold_storage_days  = 10
+    data_cold_storage_class = "DEEP_ARCHIVE"
+  }
+
+  assert {
+    condition = (
+      one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).transition).days == 10 &&
+      one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).transition).storage_class == "DEEP_ARCHIVE" &&
+      one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).expiration).days == 30
+    )
+    error_message = "cold storage adds a transition with the class and days to the same rule as the expiration"
+  }
+
+  # filter {} covers the whole bucket. The filter's prefix and object size limits are optional and computed, so the
+  # mock plan leaves them unknown when the code does not set them; this override gives the unset ones the values S3
+  # reports for an empty filter, while a value set in the code still plans as written and fails the assertion. Indexed
+  # to the leaf, not through one(): the deprecated rule.prefix marks the list, and Terraform 1.16.6 panics printing a
+  # failed assertion on a marked value.
+  override_resource {
+    target          = aws_s3_bucket_lifecycle_configuration.this
+    override_during = plan
+    values = {
+      rule = { filter = { prefix = "", object_size_greater_than = 0, object_size_less_than = 0 } }
+    }
+  }
+
+  assert {
+    condition = (
+      aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].prefix == "" &&
+      aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].object_size_greater_than == 0 &&
+      aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].object_size_less_than == 0
+    )
+    error_message = "the rule's filter has no prefix or object size limit, so it covers the whole bucket"
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter) == 1 &&
+      length(aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].tag) == 0 &&
+      length(aws_s3_bucket_lifecycle_configuration.this[0].rule[0].filter[0].and) == 0
+    )
+    error_message = "the rule's filter has no tag or and condition, so it covers the whole bucket"
+  }
+}
+
+run "data_cold_storage_default_class_is_glacier_ir" {
+  command = plan
+
+  variables {
+    data_cold_storage_days = 10
+  }
+
+  assert {
+    condition     = one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).transition).storage_class == "GLACIER_IR"
+    error_message = "the default cold storage class is GLACIER_IR"
+  }
+}
+
+run "data_cold_storage_without_retention_only_transitions" {
+  command = plan
+
+  variables {
+    data_retention_days    = 0
+    data_cold_storage_days = 10
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_lifecycle_configuration.this) == 1 &&
+      length(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).expiration) == 0 &&
+      length(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).transition) == 1
+    )
+    error_message = "with retention off the only action is the transition"
+  }
+}
+
+run "data_cold_storage_zero_has_no_transition" {
+  command = plan
+
+  variables {
+    data_cold_storage_days = 0
+  }
+
+  assert {
+    condition     = length(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).transition) == 0
+    error_message = "0 leaves cold storage off"
+  }
+}
+
+run "rejects_negative_data_retention_days" {
+  command = plan
+
+  variables {
+    data_retention_days = -1
+  }
+
+  expect_failures = [var.data_retention_days]
+}
+
+run "rejects_fractional_data_retention_days" {
+  command = plan
+
+  variables {
+    data_retention_days = 1.5
+  }
+
+  expect_failures = [var.data_retention_days]
+}
+
+run "rejects_cold_storage_days_at_or_after_retention" {
+  command = plan
+
+  variables {
+    data_retention_days    = 30
+    data_cold_storage_days = 30
+  }
+
+  expect_failures = [var.data_cold_storage_days]
+}
+
+run "rejects_standard_ia_before_30_days" {
+  command = plan
+
+  variables {
+    data_retention_days     = 90
+    data_cold_storage_days  = 10
+    data_cold_storage_class = "STANDARD_IA"
+  }
+
+  expect_failures = [var.data_cold_storage_days]
+}
+
+run "rejects_negative_cold_storage_days" {
+  command = plan
+
+  variables {
+    data_cold_storage_days = -1
+  }
+
+  expect_failures = [var.data_cold_storage_days]
+}
+
+run "rejects_fractional_cold_storage_days" {
+  command = plan
+
+  variables {
+    data_cold_storage_days = 2.5
+  }
+
+  expect_failures = [var.data_cold_storage_days]
+}
+
+run "rejects_unknown_cold_storage_class" {
+  command = plan
+
+  variables {
+    data_cold_storage_days  = 10
+    data_cold_storage_class = "STANDARD"
+  }
+
+  expect_failures = [var.data_cold_storage_class]
+}
+
+# Every other switch of this root at the value the runs above do not use, with cold storage on:
+# neither rule may depend on any of them.
+run "data_retention_does_not_depend_on_other_settings" {
+  command = plan
+
+  variables {
+    cluster_endpoint_public_access       = true
+    cluster_endpoint_public_access_cidrs = ["192.0.2.10/32"]
+    single_nat_gateway                   = true
+    exposure                             = "public"
+    enable_tailscale                     = false
+    public                               = { hostname = "flyte.example.com", acme_email = "admin@example.com" }
+    oauth                                = { allowed_email_domains = ["example.com"] }
+    data_cold_storage_days               = 10
+  }
+
+  assert {
+    condition = (
+      one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).expiration).days == 30 &&
+      one(one(aws_s3_bucket_lifecycle_configuration.this[0].rule).transition).days == 10
+    )
+    error_message = "neither the expiration nor the transition depends on any other setting of this root"
+  }
+}

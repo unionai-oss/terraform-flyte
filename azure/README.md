@@ -128,6 +128,8 @@ under the releases; recovering takes `terraform -chdir=azure/helm state rm` of e
 | `exposure` | Required: `tailscale` or `public`. |
 | `name` | Prefix for resource names and the cluster name (default `flyte`). 4-54 characters: lowercase letters, digits and single hyphens, starting with a letter and not ending in a hyphen, so every name built from it is legal (the Log Analytics workspace needs 4, the AKS DNS prefix allows 54, blob containers reject `--`). Storage account names are the name without hyphens cut to 16 characters plus the random suffix. |
 | `database` | `{ sku_name = "B_Standard_B1ms", storage_mb = 32768, version = "17" }`. The default burstable size is for trials; use a General Purpose sku in production. B1ms accepts about 50 connections, so the Flyte connection pool is capped at 25 open (`configuration.database.maxOpenConnections`); raise it in `helm/templates/flyte-values.yaml.tmpl` with a larger sku. |
+| `data_retention_days` | Default `30`: delete blobs in Flyte's container this many days after they were last modified. `0` or `null` keeps everything (no policy). Whole days only. See Data retention. |
+| `data_cold_storage_days`, `data_cold_storage_class` | Off by default (`null` or `0`). Move blobs to the tier (`cool` default, `cold` or `archive`) this many days after they were last modified; must be less than `data_retention_days`. See Data retention. |
 | `postgres_subnet_cidr` | Subnet delegated to Postgres (default `10.0.64.0/24`); inside `address_space`, outside `nodes_cidr`. |
 | `system_node_pool`, `worker_node_pool`, `gpu_node_pool` | Node pools; the worker and GPU pools scale from zero. |
 | `api_server_authorized_ip_ranges`, `allow_public_api_endpoint`, `cluster_admin_principal_ids` | See Prerequisites. `api_server_authorized_ip_ranges` is required (non-empty) unless `allow_public_api_endpoint = true`. |
@@ -245,6 +247,32 @@ use, and the short form without `@<account>.dfs.core.windows.net` works because 
 configuration (and from `AZURE_STORAGE_ACCOUNT_NAME`, which `values` sets in task pods through
 `plugins.k8s.default-env-vars`; that list repeats the chart's own three entries because inline configuration replaces
 the chart's list). This path follows the chart and SDK sources but has not been exercised against a live cluster.
+
+## Data retention
+
+Flyte never deletes its own data, so the container would grow for good. `data_retention_days` (default `30`) adds a
+storage management policy to the storage account with one rule, limited to block blobs in Flyte's container, that
+deletes every blob that many days after it was last modified; `0` or `null` turns the rule off and keeps everything.
+Blobs older than that are gone for good: run metadata, inputs and outputs, code bundles and checkpoints, so runs and run
+history older than the age can no longer be inspected, resumed or re-run. Raise it before you need the history, not
+after: this root does not turn on blob versioning, so a deleted blob is not kept as an earlier version.
+
+The rule applies to blobs already in the container, not only to new ones. The first `terraform apply` after you upgrade
+to a version that has this variable, left at the default, deletes everything last modified more than 30 days ago as soon
+as the storage service next runs its lifecycle job, with no confirmation. To keep existing data, set
+`data_retention_days` to `0`, `null` or an age longer than your oldest data before that apply.
+
+The UI still lists runs whose data has been deleted, and opening their inputs or outputs fails. Cached task outputs older
+than the age are deleted too, so a later run that hits such a cache entry can fail: turn caching off or bump the cache
+version for long-lived caches, or raise the age.
+
+`data_cold_storage_days` is off by default. Set it, below `data_retention_days`, and blobs move to the
+`data_cold_storage_class` tier (`cool`, `cold` or `archive`) that many days after they were last modified, before the
+delete removes them. Each tier bills a minimum storage duration (30, 90 and 180 days): a blob deleted or moved sooner is
+charged an early-deletion fee for the rest of it, so cold storage only saves money when the retention is longer than the
+minimum plus the days before the move. Archived blobs must be rehydrated before Flyte can read them.
+
+The Terraform state backend storage is yours and this repo never creates it, so it never gets a rule.
 
 ## Add-ons
 

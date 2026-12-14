@@ -21,6 +21,49 @@ variable "cluster_endpoint_public_access_cidrs" {
   }
 }
 
+variable "data_cold_storage_class" {
+  type        = string
+  description = "S3 storage class that data_cold_storage_days moves objects to: GLACIER_IR (default), STANDARD_IA, ONEZONE_IA, INTELLIGENT_TIERING, GLACIER or DEEP_ARCHIVE. GLACIER and DEEP_ARCHIVE objects must be restored before Flyte can read them, and STANDARD_IA, ONEZONE_IA, GLACIER_IR, GLACIER and DEEP_ARCHIVE bill a minimum storage duration even when data_retention_days deletes the object sooner."
+  default     = "GLACIER_IR"
+
+  validation {
+    condition     = contains(["GLACIER_IR", "STANDARD_IA", "ONEZONE_IA", "INTELLIGENT_TIERING", "GLACIER", "DEEP_ARCHIVE"], var.data_cold_storage_class)
+    error_message = "data_cold_storage_class must be one of GLACIER_IR, STANDARD_IA, ONEZONE_IA, INTELLIGENT_TIERING, GLACIER, DEEP_ARCHIVE."
+  }
+}
+
+variable "data_cold_storage_days" {
+  type        = number
+  description = "Move objects in the data bucket to data_cold_storage_class this many days after they were written, before data_retention_days deletes them. Default null: off (0 is also off). Must be less than data_retention_days when that is on. S3 moves objects to STANDARD_IA or ONEZONE_IA no sooner than 30 days."
+  default     = null
+
+  validation {
+    condition     = var.data_cold_storage_days == null || try(var.data_cold_storage_days >= 0 && floor(var.data_cold_storage_days) == var.data_cold_storage_days, false)
+    error_message = "data_cold_storage_days must be null or a whole number of days, 0 or more (0 or null: off)."
+  }
+
+  validation {
+    condition     = coalesce(var.data_cold_storage_days, 0) == 0 || coalesce(var.data_retention_days, 0) == 0 || coalesce(var.data_cold_storage_days, 0) < coalesce(var.data_retention_days, 0)
+    error_message = "data_cold_storage_days must be less than data_retention_days, or the objects are deleted before they move."
+  }
+
+  validation {
+    condition     = coalesce(var.data_cold_storage_days, 0) == 0 || !contains(["STANDARD_IA", "ONEZONE_IA"], var.data_cold_storage_class) || coalesce(var.data_cold_storage_days, 0) >= 30
+    error_message = "S3 moves objects to STANDARD_IA or ONEZONE_IA no sooner than 30 days: set data_cold_storage_days to 30 or more, or pick another data_cold_storage_class."
+  }
+}
+
+variable "data_retention_days" {
+  type        = number
+  description = "Delete objects from the data bucket this many days after they were written: run metadata, inputs, outputs, code bundles and checkpoints, so older runs can no longer be inspected, resumed or re-run. Default 30. 0 or null keeps everything (no delete rule). With 0 or null and cold storage off there is no lifecycle configuration, so unfinished multipart uploads are not cleaned up either."
+  default     = 30
+
+  validation {
+    condition     = var.data_retention_days == null || try(var.data_retention_days >= 0 && floor(var.data_retention_days) == var.data_retention_days, false)
+    error_message = "data_retention_days must be null or a whole number of days, 0 or more (0 or null: no delete rule)."
+  }
+}
+
 variable "database" {
   type = object({
     allocated_storage   = optional(number, 20)

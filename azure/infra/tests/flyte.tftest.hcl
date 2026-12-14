@@ -330,3 +330,233 @@ run "gpu_node_pool_is_passed_through" {
     error_message = "the helm root gets the GPU pool settings, defaults applied, for the device plugin"
   }
 }
+
+# Data retention: the storage account deletes blobs in Flyte's container after data_retention_days (30 by default);
+# 0 or null leaves no policy.
+run "data_retention_default_deletes_after_30_days" {
+  command = plan
+
+  assert {
+    condition = (
+      length(azurerm_storage_management_policy.this) == 1 &&
+      azurerm_storage_management_policy.this[0].storage_account_id == azurerm_storage_account.this.id &&
+      length(azurerm_storage_management_policy.this[0].rule) == 1 &&
+      one(azurerm_storage_management_policy.this[0].rule).enabled &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).delete_after_days_since_modification_greater_than == 30
+    )
+    error_message = "by default one rule deletes blobs 30 days after modification"
+  }
+
+  assert {
+    condition = (
+      toset(one(one(azurerm_storage_management_policy.this[0].rule).filters).blob_types) == toset(["blockBlob"]) &&
+      toset(one(one(azurerm_storage_management_policy.this[0].rule).filters).prefix_match) == toset(["test-flyte-data/"])
+    )
+    error_message = "the rule applies to block blobs in Flyte's container only"
+  }
+
+  assert {
+    condition = (
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_cool_after_days_since_modification_greater_than == null &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_cold_after_days_since_modification_greater_than == null &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_archive_after_days_since_modification_greater_than == null
+    )
+    error_message = "no tiering by default"
+  }
+}
+
+run "data_retention_days_is_used" {
+  command = plan
+
+  variables {
+    data_retention_days = 7
+  }
+
+  assert {
+    condition     = one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).delete_after_days_since_modification_greater_than == 7
+    error_message = "data_retention_days sets the delete age"
+  }
+}
+
+run "data_retention_zero_has_no_policy" {
+  command = plan
+
+  variables {
+    data_retention_days = 0
+  }
+
+  assert {
+    condition     = length(azurerm_storage_management_policy.this) == 0
+    error_message = "0 disables the rule"
+  }
+}
+
+run "data_retention_null_has_no_policy" {
+  command = plan
+
+  variables {
+    data_retention_days = null
+  }
+
+  assert {
+    condition     = length(azurerm_storage_management_policy.this) == 0
+    error_message = "null disables the rule"
+  }
+}
+
+run "data_cold_storage_cool_tiers_before_deleting" {
+  command = plan
+
+  variables {
+    data_cold_storage_days = 10
+  }
+
+  assert {
+    condition = (
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_cool_after_days_since_modification_greater_than == 10 &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_cold_after_days_since_modification_greater_than == null &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_archive_after_days_since_modification_greater_than == null &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).delete_after_days_since_modification_greater_than == 30
+    )
+    error_message = "the default tier is cool, set next to the delete age"
+  }
+}
+
+run "data_cold_storage_archive_tier" {
+  command = plan
+
+  variables {
+    data_cold_storage_days  = 10
+    data_cold_storage_class = "archive"
+  }
+
+  assert {
+    condition = (
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_archive_after_days_since_modification_greater_than == 10 &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_cool_after_days_since_modification_greater_than == null
+    )
+    error_message = "the class picks the tier attribute"
+  }
+}
+
+run "data_cold_storage_cold_tier_without_retention" {
+  command = plan
+
+  variables {
+    data_retention_days     = 0
+    data_cold_storage_days  = 10
+    data_cold_storage_class = "cold"
+  }
+
+  assert {
+    condition = (
+      length(azurerm_storage_management_policy.this) == 1 &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_cold_after_days_since_modification_greater_than == 10 &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).delete_after_days_since_modification_greater_than == null
+    )
+    error_message = "with retention off the only action is the tiering"
+  }
+}
+
+run "rejects_negative_data_retention_days" {
+  command = plan
+
+  variables {
+    data_retention_days = -1
+  }
+
+  expect_failures = [var.data_retention_days]
+}
+
+run "rejects_fractional_data_retention_days" {
+  command = plan
+
+  variables {
+    data_retention_days = 1.5
+  }
+
+  expect_failures = [var.data_retention_days]
+}
+
+run "rejects_cold_storage_days_at_or_after_retention" {
+  command = plan
+
+  variables {
+    data_retention_days    = 30
+    data_cold_storage_days = 30
+  }
+
+  expect_failures = [var.data_cold_storage_days]
+}
+
+run "rejects_negative_cold_storage_days" {
+  command = plan
+
+  variables {
+    data_cold_storage_days = -1
+  }
+
+  expect_failures = [var.data_cold_storage_days]
+}
+
+run "rejects_fractional_cold_storage_days" {
+  command = plan
+
+  variables {
+    data_cold_storage_days = 2.5
+  }
+
+  expect_failures = [var.data_cold_storage_days]
+}
+
+run "rejects_unknown_cold_storage_class" {
+  command = plan
+
+  variables {
+    data_cold_storage_days  = 10
+    data_cold_storage_class = "hot"
+  }
+
+  expect_failures = [var.data_cold_storage_class]
+}
+
+run "data_cold_storage_zero_has_no_tiering" {
+  command = plan
+
+  variables {
+    data_cold_storage_days = 0
+  }
+
+  assert {
+    condition = (
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_cool_after_days_since_modification_greater_than == null &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_cold_after_days_since_modification_greater_than == null &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_archive_after_days_since_modification_greater_than == null &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).delete_after_days_since_modification_greater_than == 30
+    )
+    error_message = "0 leaves cold storage off: no tiering, and the delete rule is unchanged"
+  }
+}
+
+# Every other switch of this root at the value the runs above do not use, with cold storage on:
+# neither rule may depend on any of them.
+run "data_retention_does_not_depend_on_other_settings" {
+  command = plan
+
+  variables {
+    allow_public_api_endpoint = true
+    exposure                  = "public"
+    enable_tailscale          = false
+    public                    = { hostname = "flyte.example.com", acme_email = "admin@example.com" }
+    oauth                     = { allowed_email_domains = ["example.com"] }
+    data_cold_storage_days    = 10
+  }
+
+  assert {
+    condition = (
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).delete_after_days_since_modification_greater_than == 30 &&
+      one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).tier_to_cool_after_days_since_modification_greater_than == 10
+    )
+    error_message = "neither the delete rule nor the tiering depends on any other setting of this root"
+  }
+}

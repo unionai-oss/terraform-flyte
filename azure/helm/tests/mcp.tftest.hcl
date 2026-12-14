@@ -71,7 +71,7 @@ run "enabled_on_the_tailnet" {
   }
 
   assert {
-    condition     = strcontains(kubernetes_config_map_v1.mcp[0].data["serve.py"], "kwargs.setdefault(\"host\", \"0.0.0.0\")") && strcontains(kubernetes_config_map_v1.mcp[0].data["serve.py"], "from flyte._bin.mcp import main")
+    condition     = strcontains(kubernetes_config_map_v1.mcp[0].data["serve.py"], "kwargs.setdefault(\"host\", \"0.0.0.0\")") && strcontains(kubernetes_config_map_v1.mcp[0].data["serve.py"], "importlib.import_module(\"flyte._bin.mcp\").main()")
     error_message = "the entry script makes uvicorn bind all interfaces (the SDK offers no --host), or the pod is never Ready"
   }
 

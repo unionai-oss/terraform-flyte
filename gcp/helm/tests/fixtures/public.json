@@ -1,0 +1,79 @@
+{
+  "backend_service_account_email": "flyte-backend@example-project.iam.gserviceaccount.com",
+  "browser_service_account_email": null,
+  "bucket_name": "test-flyte-abcd1234",
+  "cluster_ca_certificate": "ZXhhbXBsZS1jYQ==",
+  "cluster_endpoint": "192.0.2.1",
+  "cluster_name": "test-flyte",
+  "database_host": "10.20.0.3",
+  "database_max_connections": 100,
+  "database_name": "flyte",
+  "database_password": "example-database-password",
+  "database_username": "flyte",
+  "enable_factory_bucket": false,
+  "enable_tailscale": false,
+  "exposure": "public",
+  "factory_bucket": null,
+  "factory_bucket_endpoint": null,
+  "factory_bucket_region": null,
+  "factory_service_account_email": null,
+  "factory_service_accounts": null,
+  "flyte_config": "\"admin\":\n  \"authType\": \"Passthrough\"\n  \"endpoint\": \"dns:///flyte.example.com\"\n  \"insecure\": false\n",
+  "flyte_url": "https://flyte.example.com",
+  "kubeconfig_command": "gcloud container clusters get-credentials test-flyte --region example-region1 --project example-project",
+  "node_service_account_email": "node@example-project.iam.gserviceaccount.com",
+  "oauth": {
+    "allowed_email_domains": [
+      "example.com"
+    ],
+    "allowed_emails": []
+  },
+  "oauth_callback_url": "https://flyte.example.com/oauth2/callback",
+  "oauth_client_id": "example-client-id.apps.googleusercontent.com",
+  "oauth_enabled": true,
+  "oauth_issuer_url": "https://accounts.google.com",
+  "project_id": "example-project",
+  "public": {
+    "acme_email": "admin@example.com",
+    "hostname": "flyte.example.com"
+  },
+  "region": "example-region1",
+  "sandbox_runtimes": {
+    "gvisor": {
+      "enabled": false
+    },
+    "microvm": {
+      "enabled": false,
+      "node_selector": {
+        "sandbox.flyte.org/runtime": "kata"
+      },
+      "toleration": {
+        "effect": "NoSchedule",
+        "key": "sandbox.flyte.org/runtime",
+        "operator": "Equal",
+        "value": "kata"
+      }
+    }
+  },
+  "service_accounts": {
+    "backend": {
+      "name": "flyte-backend",
+      "namespace": "flyte"
+    },
+    "task": {
+      "name": "flyte-task",
+      "namespace": "flyte"
+    }
+  },
+  "tailnet_domain": null,
+  "tailscale": {
+    "flyte_hostname": "flyte",
+    "mcp_hostname": "flyte-mcp",
+    "oauth_client_id": null,
+    "tags": [
+      "tag:k8s"
+    ],
+    "tailnet": null
+  },
+  "task_service_account_email": "flyte-task@example-project.iam.gserviceaccount.com"
+}

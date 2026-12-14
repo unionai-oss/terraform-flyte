@@ -49,4 +49,10 @@ run "example_plans" {
     condition     = output.region != ""
     error_message = "the example sets a region"
   }
+
+  # No example sets data_retention_days, so every shipped configuration gets the default rule.
+  assert {
+    condition     = one(one(one(azurerm_storage_management_policy.this[0].rule).actions).base_blob).delete_after_days_since_modification_greater_than == 30
+    error_message = "every example gets the default rule: delete at 30 days; an example that sets data_retention_days needs its own assertion"
+  }
 }

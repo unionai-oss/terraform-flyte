@@ -22,6 +22,10 @@ locals {
     }
   }
 
+  # 0 and null both mean off, so one coalesce decides each rule and the validations in variables.tf agree with it.
+  data_retention_on    = coalesce(var.data_retention_days, 0) > 0
+  data_cold_storage_on = coalesce(var.data_cold_storage_days, 0) > 0
+
   database_username = "flyte"
   database_name     = "flyte"
 
@@ -54,6 +58,37 @@ resource "azurerm_storage_container" "this" {
   name                  = "${var.name}-data"
   storage_account_id    = azurerm_storage_account.this.id
   container_access_type = "private"
+}
+
+# Delete blobs older than data_retention_days so Flyte's storage does not grow without bound, and optionally move them
+# to a colder tier first. Both act on the same blobs, so they are two actions of one rule rather than two rules with the
+# same filter. Scoped to Flyte's container by prefix; the account holds nothing else of Flyte's. The container is not
+# versioned, so there are no previous versions or snapshots to expire.
+resource "azurerm_storage_management_policy" "this" {
+  # Only when there is something to do: no delete and no tiering means no policy at all.
+  count = local.data_retention_on || local.data_cold_storage_on ? 1 : 0
+
+  storage_account_id = azurerm_storage_account.this.id
+
+  rule {
+    name    = "expire-data"
+    enabled = true
+
+    filters {
+      blob_types   = ["blockBlob"]
+      prefix_match = ["${azurerm_storage_container.this.name}/"]
+    }
+
+    # Each attribute is null unless it is the one in play, because a rule takes the tiers as separate attributes.
+    actions {
+      base_blob {
+        tier_to_cool_after_days_since_modification_greater_than    = local.data_cold_storage_on && var.data_cold_storage_class == "cool" ? var.data_cold_storage_days : null
+        tier_to_cold_after_days_since_modification_greater_than    = local.data_cold_storage_on && var.data_cold_storage_class == "cold" ? var.data_cold_storage_days : null
+        tier_to_archive_after_days_since_modification_greater_than = local.data_cold_storage_on && var.data_cold_storage_class == "archive" ? var.data_cold_storage_days : null
+        delete_after_days_since_modification_greater_than          = local.data_retention_on ? var.data_retention_days : null
+      }
+    }
+  }
 }
 
 # Managed Postgres reachable only through the VNet: the server lives in a delegated subnet, has no public endpoint,

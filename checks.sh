@@ -686,6 +686,8 @@ echo "== hygiene"
 # AGENTS.md, CONVENTIONS.md and workflows, and never .git/ (hook samples, COMMIT_EDITMSG) or what .gitignore hides
 # (state files, plans, tfvars), so a checkout and a clean copy of it give the same result. Lock files are scanned:
 # they are generated, but a hand edit there is a place to hide a value.
+# ./LICENSE is left out: it is the verbatim Apache-2.0 text, whose two apache.org URLs are not ours to change and are
+# not a private domain. Nothing else is excluded.
 # Without a usable git work tree (an export, a tarball, git refusing a directory owned by someone else) it is every
 # file but .git/ and the names this folder's .gitignore lists for state, plans and credentials.
 list_sources() {
@@ -696,13 +698,13 @@ list_sources() {
     # developed in), so the paths are relative to it, as find prints them.
     git ls-files -z -co --exclude-standard -- . | while IFS= read -r -d '' f; do
       f="./$f"
-      if [[ -f "$f" && "$f" != ./checks.sh && "$f" != */.terraform/* && "$f" != */.checks-tests.*/* ]]; then
+      if [[ -f "$f" && "$f" != ./checks.sh && "$f" != ./LICENSE && "$f" != */.terraform/* && "$f" != */.checks-tests.*/* ]]; then
         printf '%s\0' "$f"
       fi
     done
   else
     find . -name .git -prune -o -name .terraform -prune -o -name '.checks-tests.*' -prune -o \
-      -type f ! -path ./checks.sh ! -name '*.tfstate' ! -name '*.tfstate.*' ! -name '*.tfplan' ! -name crash.log \
+      -type f ! -path ./checks.sh ! -path ./LICENSE ! -name '*.tfstate' ! -name '*.tfstate.*' ! -name '*.tfplan' ! -name crash.log \
       ! -name terraform.tfvars ! -name '*.auto.tfvars' ! -name .terraform.tfstate.lock.info -print0
   fi
 }
@@ -775,16 +777,21 @@ else
     '[a-z0-9-]+\.[a-z0-9-]+\.svc\.cluster\.local'
     'amazonaws\.com' '(eks|sts)\.amazonaws\.com' '(s3|cognito-idp|oidc\.eks)\.[a-z][a-z](-gov)?-[a-z]+-[0-9]\.amazonaws\.com'
     'login\.microsoftonline\.com' '[a-z0-9-]+\.private\.postgres\.database\.azure\.com'
-    '(artifactregistry|cloudresourcemanager|compute|container|iam|iamcredentials|storage)\.googleapis\.com'
+    '(artifactregistry|cloudresourcemanager|compute|container|iam|iamcredentials|servicenetworking|serviceusage|sqladmin|storage)\.googleapis\.com'
     '-docker\.pkg\.dev' '(example|test)-project\.(iam\.gserviceaccount\.com|svc\.id\.goog)'
     '(region|[a-z][a-z]-[a-z]+-[0-9]+)\.ocir\.io'
     '(cr|storage)\.[a-z]+-[a-z]+[0-9]+\.nebius\.cloud'
     'cwobject\.com' '(docs|compute)\.coreweave\.com'
     '(www\.)?union\.ai' 'acme\.union\.ai' '\*\.union\.ai' '\*\.unionai\.cloud'
     'github\.com' 'ghcr\.io' '(azure|flyteorg|nvidia|oauth2-proxy|traefik|unionai)\.github\.io'
-    'kubernetes\.io' '(service\.beta|traefik\.ingress)\.kubernetes\.io' 'iam\.gke\.io' 'cloud\.google\.com' 'client\.authentication\.k8s\.io'
+    'accounts\.google\.com' 'kubernetes\.io' '(service\.beta|traefik\.ingress)\.kubernetes\.io' 'iam\.gke\.io' 'cloud\.google\.com' 'client\.authentication\.k8s\.io'
     'cert-manager\.io' 'charts\.jetstack\.io' 'acme-v02\.api\.letsencrypt\.org' 'traefik\.io' 'nvidia\.com'
     'pkgs\.tailscale\.com' 'registry\.terraform\.io'
+    # Kubernetes label and taint keys: GKE Sandbox's, Kata Containers' (the installer sets its label on a node), and this
+    # repository's own for the microVM pool.
+    'sandbox\.gke\.io' 'katacontainers\.io' 'sandbox\.flyte\.org'
+    # apiVersion of the RuntimeClass and the NetworkPolicy manifests.
+    '(networking|node)\.k8s\.io'
   )
   HYGIENE_ALLOWED="^($(
     IFS='|'
